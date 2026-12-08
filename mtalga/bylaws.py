@@ -124,7 +124,11 @@ def _merge_draft_results(boards: list[dict]) -> list[dict]:
                 own_by_num = {p["num"]: p for p in own_r["picks"]}
                 for s, p in enumerate(rnd["picks"]):
                     src = own_by_num.get(p["num"])
-                    if src is None and s < len(own_r["picks"]):
+                    # Fall back to position only when the two tables line up
+                    # one-to-one; otherwise a missing cell would hand this pick
+                    # to the NEXT slot's manager (the 2025 #42 Baldwin bug).
+                    if (src is None and s < len(own_r["picks"])
+                            and len(own_r["picks"]) == len(rnd["picks"])):
                         src = own_r["picks"][s]
                     if src is None or "(" in p["owner"]:
                         continue  # no match, or manager already typed by hand
@@ -135,6 +139,19 @@ def _merge_draft_results(boards: list[dict]) -> list[dict]:
         else:
             out.append(pair.get(True) or pair[False])
     return out
+
+
+# A pick-ownership cell is a manager name, optionally followed by its trade
+# chain: "Tessy (Tyler (Sorgaard (Andy (Coirey (Tyler (Jason)))))". Chains
+# that have travelled a lot run long, so they get a far higher length cap
+# than free text; anything else over 48 chars is treated as an annotation.
+_CHAIN = re.compile(r"^[A-Za-z][\w .'-]*\s*\(")
+
+
+def _slot_text_ok(name: str) -> bool:
+    if len(name) <= 48:
+        return True
+    return bool(_CHAIN.match(name)) and len(name) <= 200
 
 
 def parse_draftboard(rows: list[list[str]]) -> list[dict]:
@@ -205,7 +222,7 @@ def parse_draftboard(rows: list[list[str]]) -> list[dict]:
             while i + 1 < len(row):
                 num, name = row[i], row[i + 1]
                 r_idx = i // 2  # each round owns a fixed pick#/name column pair
-                if num.isdigit() and name and len(name) <= 48 and r_idx < len(current["rounds"]):
+                if num.isdigit() and name and _slot_text_ok(name) and r_idx < len(current["rounds"]):
                     current["rounds"][r_idx]["picks"].append({"num": int(num), "owner": name})
                 i += 2
     return _merge_draft_results([b for b in boards if any(r["picks"] for r in b["rounds"])])

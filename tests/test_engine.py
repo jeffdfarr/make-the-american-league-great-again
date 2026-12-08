@@ -169,3 +169,27 @@ def test_rebuild_is_idempotent(conn):
     rebuild(conn, cfg)
     second = [dict(r) for r in conn.execute("SELECT * FROM season_stats ORDER BY owner_slug")]
     assert first == second
+
+
+def test_third_place_loser_finishes_ahead_of_first_round_losers(conn):
+    """2026 shape: the 3rd-place-game loser had a WORSE regular season than
+    the first-round losers, but went deeper — he finishes 4th."""
+    slugs = list("abcdef")
+    ids, game = seed(conn, 2026, slugs)
+    # RS: d and e have the best records among non-bye teams; c the worst
+    game(1, "d", 200, "c", 100, "R"); game(1, "e", 190, "f", 110, "R")
+    game(1, "a", 180, "b", 170, "R")
+    # p2: round 1 — c upsets d, f beats e; a and b on byes
+    game(2, "c", 150, "d", 140, "P")
+    game(2, "f", 160, "e", 150, "P")
+    # p3: semis
+    game(3, "a", 170, "c", 150, "P")
+    game(3, "b", 165, "f", 145, "P")
+    # p4: final + 3rd-place game (f beats c)
+    game(4, "a", 180, "b", 170, "P")
+    game(4, "f", 150, "c", 140, "C", bracket="3rd Place")
+    conn.commit()
+    rebuild(conn, make_cfg(2026, slugs))
+    ss = {r["owner_slug"]: dict(r) for r in conn.execute("SELECT * FROM season_stats")}
+    assert [s for s in sorted(ss, key=lambda k: ss[k]["finish"])][:4] == ["a", "b", "f", "c"]
+    assert ss["c"]["finish"] == 4 and {ss["d"]["finish"], ss["e"]["finish"]} == {5, 6}

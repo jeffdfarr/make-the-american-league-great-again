@@ -185,6 +185,7 @@ def _season_stats(conn: sqlite3.Connection, year: int) -> list[dict]:
             "strd_high": None,
             "playoff_app": 0, "playoff_w": 0, "playoff_l": 0,
             "final_app": 0, "champion": 0, "bye": 0, "third_w": 0,
+            "depth": 0,
         }
 
     by_team: dict[int, dict] = {}
@@ -214,6 +215,8 @@ def _season_stats(conn: sqlite3.Connection, year: int) -> list[dict]:
                 # counted postseason: record only, never points (sheet rule)
                 s["games"] += 1
                 s[wlt] += 1
+                # deepest counted playoff round reached (for finish order)
+                s["depth"] = max(s["depth"], r["period"])
                 if cls == "TREE":
                     s["playoff_app"] = 1
                     s["playoff_w" if wlt == "w" else "playoff_l"] += 1 if wlt in ("w", "l") else 0
@@ -240,17 +243,20 @@ def _season_stats(conn: sqlite3.Connection, year: int) -> list[dict]:
         s["margin_pg"] = s["margin"] / s["rs_games"] if s["rs_games"] else 0.0
         out.append(s)
 
-    # finish: champion, runner-up, 3rd-place winner, then bracket teams,
-    # then the field — ties broken by regular-season record, then points.
+    # finish: champion, runner-up, 3rd-place winner, then bracket teams by
+    # how deep they went (a 3rd-place-game loser finishes 4th, ahead of every
+    # earlier-round loser), then the field — ties broken by regular-season
+    # record, then points.
     def finish_key(s):
         return (
             -s["champion"], -s["final_app"], -s["third_w"], -s["playoff_app"],
-            -s["rs_w"], -s["pf"],
+            -s["depth"], -s["rs_w"], -s["pf"],
         )
     out.sort(key=finish_key)
     for i, s in enumerate(out, 1):
         s["finish"] = i
         s.pop("third_w")
+        s.pop("depth")
 
     for s in out:
         s["moves"] = conn.execute(
